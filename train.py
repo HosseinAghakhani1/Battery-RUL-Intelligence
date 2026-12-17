@@ -215,7 +215,9 @@ for params in ParameterGrid({
             n_estimators=150,
             random_state=42,
             n_jobs=2,
-            *params
+            max_depth=params["max_depth"],
+min_samples_leaf=params["min_samples_leaf"],
+max_features=params["max_features"]
         )
     ))
 
