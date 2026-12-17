@@ -196,6 +196,147 @@ print("BATTERY COUNT:", len(set(groups)))
 
 print("\nREAL BATTERY RESULTS")
 print(report.to_string(index=False))
+# Nested battery-level optimization
+
+from sklearn.model_selection import ParameterGrid
+from sklearn.neighbors import KNeighborsRegressor
+from sklearn.base import clone
+
+candidates = []
+
+for params in ParameterGrid({
+    "max_depth": [5, 10, None],
+    "min_samples_leaf": [1, 3, 5],
+    "max_features": [0.7, 1.0]
+}):
+    candidates.append((
+        "ExtraTrees",
+        ExtraTreesRegressor(
+            n_estimators=150,
+            random_state=42,
+            n_jobs=2,
+            *params
+        )
+    ))
+
+for k in [3, 5, 10, 15]:
+    candidates.append((
+        "KNN",
+        make_pipeline(
+            StandardScaler(),
+            KNeighborsRegressor(
+                n_neighbors=k,
+                weights="distance"
+            )
+        )
+    ))
+
+def relative_error(actual, pred):
+    mask = actual > 0
+    return 100  np.mean(
+        np.abs(
+            np.subtract(actual[mask], pred[mask])
+            / actual[mask]
+        )
+    )
+
+def fit_predict(model, a, b, target, log_mode):
+    m = clone(model)
+
+    if log_mode:
+        m.fit(a, np.log1p(target))
+        pred = np.expm1(m.predict(b))
+    else:
+        m.fit(a, target)
+        pred = m.predict(b)
+
+    return np.maximum(pred, 0)
+
+nested_results = []
+
+for tr, te in LeaveOneGroupOut().split(
+    X, y, groups
+):
+    best_score = float("inf")
+    best_config = None
+
+    xt = X.iloc[tr].reset_index(drop=True)
+    yt = y[tr]
+    gt = groups[tr]
+
+    assert not set(gt).intersection(groups[te])
+
+    for name, model in candidates:
+        for log_mode in [False, True]:
+            scores = []
+
+            for a, b in LeaveOneGroupOut().split(
+                xt, yt, gt
+            ):
+                p = fit_predict(
+                    model,
+                    xt.iloc[a],
+                    xt.iloc[b],
+                    yt[a],
+                    log_mode
+                )
+
+                scores.append(
+                    relative_error(yt[b], p)
+                )
+
+            score = np.mean(scores)
+
+            if score < best_score:
+                best_score = score
+                best_config = (
+                    name, model, log_mode
+                )
+
+    name, model, log_mode = best_config
+
+    pred = fit_predict(
+        model,
+        X.iloc[tr],
+        X.iloc[te],
+        y[tr],
+        log_mode
+    )
+
+    actual = y[te]
+    error = np.subtract(actual, pred)
+
+    nested_results.append({
+        "battery": groups[te][0],
+        "model": name,
+        "log_target": log_mode,
+        "inner_MAPE": best_score,
+        "MAPE": relative_error(actual, pred),
+        "RMSE": np.sqrt(
+            np.mean(np.square(error))
+        ),
+        "MAE": mean_absolute_error(
+            actual, pred
+        )
+    })
+
+nested = pd.DataFrame(nested_results)
+
+nested.to_csv(
+    "reports/nested_results.csv",
+    index=False
+)
+
+print("\nNESTED OPTIMIZATION RESULTS")
+print(nested.to_string(index=False))
+
+print("\nOPTIMIZED FINAL METRICS")
+print(
+    nested[["MAPE", "RMSE", "MAE"]]
+    .mean().to_string()
+)
+
+
 
 print("\nFINAL MODEL COMPARISON")
 print(summary.to_string())
