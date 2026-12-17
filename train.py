@@ -340,3 +340,102 @@ print("\nFINAL MODEL COMPARISON")
 print(summary.to_string())
 
 
+from sklearn.svm import SVR
+from sklearn.impute import SimpleImputer
+
+sensor_rows = []
+
+for path in sorted(Path("data").rglob("[B]*.mat")):
+    if path.stem not in set(groups):
+        continue
+    mat = loadmat(path, simplify_cells=True)
+    cycles = mat[path.stem]["cycle"]
+    n = 0
+
+    for c in cycles:
+        if c["type"] != "discharge":
+            continue
+        n += 1
+        d = c["data"]
+        v = np.asarray(d["Voltage_measured"])
+        t = np.asarray(d["Time"])
+        temp = np.asarray(d["Temperature_measured"])
+        current = np.asarray(d["Current_measured"])
+
+        r = {"battery": path.stem, "cycle": n}
+        r["duration"] = t[-1] - t[0]
+        r["voltage_mean"] = v.mean()
+        r["voltage_std"] = v.std()
+        r["temp_mean"] = temp.mean()
+        r["temp_rise"] = temp.max() - temp[0]
+        r["current_mean"] = np.abs(current).mean()
+
+        for level in [3.6, 3.8, 4.0]:
+            hit = np.flatnonzero(v <= level)
+            value = np.nan
+            if len(hit):
+                value = t[hit[0]] - t[0]
+            r[f"time_{level}"] = value
+
+        sensor_rows.append(r)
+
+s = pd.DataFrame(sensor_rows)
+s = s.sort_values(["battery", "cycle"])
+cols = s.columns.difference(["battery", "cycle"])
+
+for col in cols:
+    s[col + "_delta"] = s.groupby("battery")[col].diff(9)
+
+merged = df.merge(
+    s, on=["battery", "cycle"],
+    validate="one_to_one", how="left"
+)
+
+assert len(merged) == len(df)
+
+Z = merged.drop(columns=["battery", "rul"])
+Z = Z.replace([np.inf, -np.inf], np.nan)
+
+new_models = {
+    "SensorTrees": ExtraTreesRegressor(
+        n_estimators=150,
+        min_samples_leaf=3,
+        random_state=42,
+        n_jobs=2
+    ),
+    "SensorSVR": SVR(C=10, epsilon=0.05)
+}
+
+out = []
+
+for name, estimator in new_models.items():
+    for a, b in LeaveOneGroupOut().split(Z, y, groups):
+        assert not set(groups[a]).intersection(groups[b])
+
+        m = make_pipeline(
+            SimpleImputer(strategy="median"),
+            StandardScaler(),
+            clone(estimator)
+        )
+
+        m.fit(Z.iloc[a], np.log1p(y[a]))
+        p = np.maximum(np.expm1(m.predict(Z.iloc[b])), 0)
+        e = np.subtract(y[b], p)
+
+        mape = relative_error(y[b], p)
+        rmse = np.sqrt(np.mean(np.square(e)))
+        mae = np.abs(e).mean()
+
+        out.append([name, groups[b][0], mape, rmse, mae])
+
+sensor_report = pd.DataFrame(
+    out, columns=["model", "battery", "MAPE", "RMSE", "MAE"]
+)
+
+sensor_report.to_csv(
+    "reports/sensor_results.csv", index=False
+)
+
+print("SENSOR MODEL RESULTS")
+print(sensor_report.groupby("model")[["MAPE", "RMSE", "MAE"]].mean())
+
