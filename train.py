@@ -439,3 +439,42 @@ sensor_report.to_csv(
 print("SENSOR MODEL RESULTS")
 print(sensor_report.groupby("model")[["MAPE", "RMSE", "MAE"]].mean())
 
+from sklearn.gaussian_process import GaussianProcessRegressor
+from sklearn.gaussian_process.kernels import Matern
+
+rows = []
+
+for a, b in LeaveOneGroupOut().split(Z, y, groups):
+    assert not set(groups[a]).intersection(groups[b])
+
+    model = make_pipeline(
+        SimpleImputer(strategy="median"),
+        StandardScaler(),
+        GaussianProcessRegressor(
+            kernel=Matern(length_scale=3, nu=1.5),
+            alpha=0.1,
+            optimizer=None,
+            normalize_y=True
+        )
+    )
+
+    model.fit(Z.iloc[a], np.log1p(y[a]))
+    p = np.maximum(np.expm1(model.predict(Z.iloc[b])), 0)
+    e = np.abs(np.subtract(y[b], p))
+    mask = y[b] > 0
+
+    mape = np.multiply(100, np.mean(e[mask] / y[b][mask]))
+    rmse = np.sqrt(np.mean(np.square(e)))
+
+    rows.append([groups[b][0], mape, rmse, e.mean()])
+
+gp_report = pd.DataFrame(
+    rows, columns=["battery", "MAPE", "RMSE", "MAE"]
+)
+
+gp_report.to_csv("reports/gp_results.csv", index=False)
+
+print("GAUSSIAN PROCESS RESULTS")
+print(gp_report)
+print(gp_report[["MAPE", "RMSE", "MAE"]].mean())
+
