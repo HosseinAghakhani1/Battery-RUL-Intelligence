@@ -171,9 +171,7 @@ for name, model in models.items():
 
 report = pd.DataFrame(results)
 
-summary = report.grou
-
-pby("model")[
+summary = report.groupby("model")[
     ["MAPE", "RMSE", "MAE"]
 ].mean().sort_values("MAPE")
 
@@ -201,3 +199,5 @@ print(report.to_string(index=False))
 
 print("\nFINAL MODEL COMPARISON")
 print(summary.to_string())
+
+
