@@ -1,0 +1,45 @@
+name: Real Battery Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  battery-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install libraries
+        run: |
+          pip install numpy pandas scipy scikit-learn xgboost
+
+      - name: Download NASA dataset
+        run: |
+          mkdir -p data
+          curl -fL --retry 3 "https://phm-datasets.s3.amazonaws.com/NASA/5.+Battery+Data+Set.zip" -o dataset.zip
+          unzip -o dataset.zip -d data
+          python - <<'PY'
+          from pathlib import Path
+          import zipfile
+          for p in list(Path("data").rglob("*.zip")):
+              with zipfile.ZipFile(p) as z:
+                  z.extractall(p.parent / p.stem)
+          PY
+
+      - name: Train and evaluate
+        run: python train.py
+
+      - name: Save results
+        uses: actions/upload-artifact@v4
+        with:
+          name: battery-results
+          path: reports/
