@@ -22,18 +22,14 @@ jobs:
         run: |
           pip install numpy pandas scipy scikit-learn xgboost
 
-      - name: Download NASA dataset
+      - name: Download real NASA batteries
         run: |
           mkdir -p data
-          curl -fL --retry 3 "https://phm-datasets.s3.amazonaws.com/NASA/5.+Battery+Data+Set.zip" -o dataset.zip
-          unzip -o dataset.zip -d data
-          python - <<'PY'
-          from pathlib import Path
-          import zipfile
-          for p in list(Path("data").rglob("*.zip")):
-              with zipfile.ZipFile(p) as z:
-                  z.extractall(p.parent / p.stem)
-          PY
+          BASE="https://raw.githubusercontent.com/MullaAhmed/Predicting-RUL-for-EV-Battery/main"
+          for BAT in B0005 B0006 B0007 B0018; do
+            curl -fL --retry 3 "$BASE/$BAT.mat" -o "data/$BAT.mat"
+          done
+          ls -lh data
 
       - name: Train and evaluate
         run: python train.py
