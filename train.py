@@ -103,7 +103,7 @@ for name, model in models.items():
 
         positive = actual > 0
 
-        mape = 100  np.mean(
+        mape = 100 * np.mean(
             np.abs(
                 (actual[positive] - pred[positive])
                 / actual[positive]
