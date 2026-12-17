@@ -111,7 +111,7 @@ for name, model in models.items():
         )
 
         rmse = np.sqrt(
-            np.mean((actual - pred) * 2)
+            np.mean(np.square(actual - pred))
         )
 
         mae = mean_absolute_error(actual, pred)
