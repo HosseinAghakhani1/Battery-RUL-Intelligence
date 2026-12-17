@@ -478,3 +478,46 @@ print("GAUSSIAN PROCESS RESULTS")
 print(gp_report)
 print(gp_report[["MAPE", "RMSE", "MAE"]].mean())
 
+from bayesian import predict
+
+curves = {}
+for path in Path("data").rglob("B????.mat"):
+    if path.stem not in set(groups):
+        continue
+    mat = loadmat(path, simplify_cells=True)
+    q = np.array([
+        float(c["data"]["Capacity"])
+        for c in mat[path.stem]["cycle"]
+        if c["type"] == "discharge"
+    ])
+    end = np.flatnonzero(q <= 1.4)[0]
+    curves[path.stem] = q[:end+1]
+
+results = []
+
+for battery, q in curves.items():
+    refs = [v for b,v in curves.items() if b != battery]
+    actual, predicted = [], []
+
+    for k in range(4,len(q)):
+        lo, hi, mass = predict(q[:k+1],refs)
+        if not np.isfinite(hi):
+            raise RuntimeError("Unresolved censored forecast")
+        actual.append(len(q)-1-k)
+        predicted.append((lo+hi)/2)
+
+    a = np.array(actual)
+    p = np.array(predicted)
+    e = np.abs(a-p)
+    mask = a > 0
+    mape = np.multiply(100,np.mean(e[mask]/a[mask]))
+    rmse = np.sqrt(np.mean(np.square(e)))
+    results.append([battery,mape,rmse,e.mean()])
+
+report = pd.DataFrame(
+    results,columns=["battery","MAPE","RMSE","MAE"]
+)
+report.to_csv("reports/bayesian.csv",index=False)
+print("BAYESIAN FINAL RESULTS")
+print(report)
+print(report[["MAPE","RMSE","MAE"]].mean())
