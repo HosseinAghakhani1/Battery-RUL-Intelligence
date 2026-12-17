@@ -233,13 +233,9 @@ for k in [3, 5, 10, 15]:
 
 def relative_error(actual, pred):
     mask = actual > 0
-    https://github.com/HosseinAghakhani1/Battery-RUL-Intelligence/edit/main/train.py
-        np.abs(
-            np.subtract(actual[mask], pred[mask])
-            / actual[mask]
-        )
-    )
-
+    error = np.abs(np.subtract(actual[mask], pred[mask]))
+    ratio = np.divide(error, actual[mask])
+    return np.multiply(100, np.mean(ratio))
 def fit_predict(model, a, b, target, log_mode):
     m = clone(model)
 
