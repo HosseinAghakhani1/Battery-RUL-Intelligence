@@ -6,6 +6,8 @@ from sklearn.model_selection import LeaveOneGroupOut
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.linear_model import Ridge
+from sklearn.ensemble import ExtraTreesRegressor
+from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.metrics import mean_absolute_error
 from xgboost import XGBRegressor
 
@@ -14,19 +16,20 @@ EOL = 1.4
 rows = []
 
 for path in sorted(Path("data").rglob("*.mat")):
-    if path.stem not in ["B0005", "B0006", "B0007", "B0018"]:
+    if path.stem not in [
+        "B0005", "B0006", "B0007", "B0018"
+    ]:
         continue
 
     mat = loadmat(path, simplify_cells=True)
     cycles = mat[path.stem]["cycle"]
 
-    capacities = []
-    for cycle in cycles:
-        if cycle["type"] == "discharge":
-            q = float(cycle["data"]["Capacity"])
-            capacities.append(q)
+    q = np.array([
+        float(c["data"]["Capacity"])
+        for c in cycles
+        if c["type"] == "discharge"
+    ])
 
-    q = np.asarray(capacities)
     hits = np.flatnonzero(q <= EOL)
 
     if not len(hits):
@@ -36,34 +39,48 @@ for path in sorted(Path("data").rglob("*.mat")):
     end = int(hits[0])
 
     for i in range(4, end + 1):
-        history = q[i-4:i+1]
+        history = q[:i+1]
 
         if not np.isfinite(history).all():
             continue
 
-        rows.append({
+        row = {
             "battery": path.stem,
             "cycle": i + 1,
             "capacity": q[i],
             "soh": q[i] / 2.0,
-            "mean_capacity": history.mean(),
-            "std_capacity": history.std(),
-            "slope": np.polyfit(
-                np.arange(5), history, 1
-            )[0],
+            "capacity_loss": q[0] - q[i],
+            "distance_to_eol": q[i] - EOL,
             "rul": end - i
-        })
+        }
+
+        for w in [5, 10, 20, 30]:
+            h = history[-w:]
+            slope = np.polyfit(
+                np.arange(len(h)), h, 1
+            )[0]
+
+            row[f"mean_{w}"] = h.mean()
+            row[f"std_{w}"] = h.std()
+            row[f"slope_{w}"] = slope
+            row[f"loss_{w}"] = h[0] - h[-1]
+
+        rate = max(-row["slope_20"], 0.0001)
+
+        row["physics_rul"] = np.clip(
+            (q[i] - EOL) / rate, 0, 1000
+        )
+
+        rows.append(row)
 
 df = pd.DataFrame(rows)
 
 if df.empty or df["battery"].nunique() < 3:
-    raise RuntimeError(
-        "Insufficient real NASA battery data."
-    )
+    raise RuntimeError("Insufficient batteries")
 
 features = [
-    "cycle", "capacity", "soh",
-    "mean_capacity", "std_capacity", "slope"
+    c for c in df.columns
+    if c not in ["battery", "rul"]
 ]
 
 X = df[features]
@@ -72,15 +89,28 @@ groups = df["battery"].to_numpy()
 
 models = {
     "Ridge": make_pipeline(
-        StandardScaler(), Ridge(alpha=1.0)
+        StandardScaler(), Ridge(alpha=10)
     ),
     "XGBoost": XGBRegressor(
-        n_estimators=200,
+        n_estimators=300,
         max_depth=3,
         learning_rate=0.03,
         random_state=SEED,
         n_jobs=2
-    )
+    ),
+    "ExtraTrees": ExtraTreesRegressor(
+        n_estimators=300,
+        min_samples_leaf=3,
+        random_state=SEED,
+        n_jobs=2
+    ),
+    "GradientBoosting": GradientBoostingRegressor(
+        n_estimators=200,
+        max_depth=2,
+        learning_rate=0.03,
+        random_state=SEED
+    ),
+    "Physics": None
 }
 
 results = []
@@ -94,27 +124,33 @@ for name, model in models.items():
             set(groups[train]) & set(groups[test])
         )
 
-        model.fit(X.iloc[train], y[train])
-
         actual = y[test]
-        pred = np.maximum(
-            model.predict(X.iloc[test]), 0
-        )
 
+        if model is None:
+            pred = X.iloc[test]["physics_rul"].to_numpy()
+        else:
+            model.fit(X.iloc[train], y[train])
+            pred = model.predict(X.iloc[test])
+
+        pred = np.maximum(pred, 0)
         positive = actual > 0
 
-        mape = 100 * np.mean(
+        error = np.subtract(actual, pred)
+
+        mape = np.mean(
             np.abs(
-                (actual[positive] - pred[positive])
-                / actual[positive]
+                error[positive] / actual[positive]
             )
-        )
+        ) * 100
 
         rmse = np.sqrt(
-            np.mean(np.square(actual - pred))
+            np.mean(np.square(error))
         )
 
         mae = mean_absolute_error(actual, pred)
+
+        assert np.isfinite([mape, rmse, mae]).all()
+        assert rmse + 1e-8 >= mae
 
         results.append({
             "model": name,
@@ -135,9 +171,11 @@ for name, model in models.items():
 
 report = pd.DataFrame(results)
 
-summary = report.groupby("model")[
+summary = report.grou
+
+pby("model")[
     ["MAPE", "RMSE", "MAE"]
-].mean()
+].mean().sort_values("MAPE")
 
 summary["Target_5_percent"] = (
     summary["MAPE"] <= 5
@@ -155,9 +193,11 @@ pd.DataFrame(predictions).to_csv(
     "reports/predictions.csv", index=False
 )
 
+print("FEATURE COUNT:", len(features))
+print("BATTERY COUNT:", len(set(groups)))
+
 print("\nREAL BATTERY RESULTS")
 print(report.to_string(index=False))
 
 print("\nFINAL MODEL COMPARISON")
 print(summary.to_string())
-
